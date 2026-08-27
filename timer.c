@@ -8,21 +8,23 @@
  *         Modified Reset button: sets timer to 00:25:00, orange threshold to 10, red to 5.
  * v1.02 - Removed startup tray balloon notification.
  *         Fixed timer end logic: display reaches 00:00:00 before alarm sound and notification.
- * v1.03 - Improved tray icon text clarity: increased icon size to 256x256,
- *         used ClearType rendering, bolder font (Segoe UI), and DrawText for better scaling.
+ * v1.03 - Improved tray icon text clarity: increased icon size to 256x256.
  * v1.04 - Significantly increased font size in tray icon for better visibility.
- * v1.05 - Fixed tray icon text rendering: replaced DrawTextW with TextOutW for reliable
- *         centering, used fixed font size, switched to Arial font, and ANTIALIASED_QUALITY.
+ * v1.05 - Fixed tray icon text rendering: replaced DrawTextW with TextOutW.
  * v1.06 - Dynamic tray icon display: hides hours when < 1h, hides minutes when < 1min.
  *         Added version status bar at the bottom of the window.
  * v1.07 - Added custom app icon: white "H" letter on black background.
- *         Used as both window icon and initial tray icon.
- * v1.08 - Added smiley face icon shown after timer completes. Black eyes, red smile
- *         on white background. Remains until timer is reset or restarted.
- * v1.09 - Fixed smiley icon: larger visible eyes, added smile animation with 5 frames
- *         that gradually widen the smile.
- * v1.10 - Fixed eyes visibility: made eyes large black dots positioned directly above lips.
+ * v1.08 - Added smiley face icon shown after timer completes.
+ * v1.09 - Added smile animation with 5 frames.
+ * v1.10 - Fixed eyes visibility.
  * v1.11 - Fixed compilation error: WM_SET_FONT -> WM_SETFONT.
+ * v1.12 - Made eyes HUGE.
+ * v1.13 - Rewrote icon creation using 32-bit ARGB.
+ * v1.14 - Fixed icon creation: using 24-bit DIB.
+ * v1.15 - Removed smiley. After timer completes, tray icon animates with rainbow colors.
+ * v1.16 - Added .ico file generation for file explorer.
+ * v1.17 - Rainbow animation now changes color of letter "H" on black background.
+ *         All edit fields now use bold font.
  */
 
 #include <windows.h>
@@ -31,6 +33,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
+#include <math.h>
 
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
@@ -50,8 +53,8 @@
 #define ID_BTN_RESET 4
 #define ID_BTN_CLOSE 5
 
-#define APP_VERSION L"v1.11"
-#define SMILEY_FRAMES 5
+#define APP_VERSION L"v1.17"
+#define RAINBOW_FRAMES 12
 
 typedef struct {
     HWND hWnd;
@@ -61,8 +64,8 @@ typedef struct {
     HWND hStatusBar;
     NOTIFYICONDATAW nid;
     HICON hAppIcon;
-    HICON hSmileyIcons[SMILEY_FRAMES];
-    int currentSmileyFrame;
+    HICON hRainbowIcons[RAINBOW_FRAMES];
+    int currentRainbowFrame;
     HICON hIcon;
     int remaining;
     int running;
@@ -96,57 +99,74 @@ void DestroyTrayIcon();
 void ShowContextMenu(HWND hWnd);
 HICON CreateIconFromText(const wchar_t* text, COLORREF textColor, COLORREF lineColor);
 HICON CreateAppIcon();
-HICON CreateSmileyFrame(int frameIndex);
+HICON CreateRainbowHIcon(int frameIndex);
 void ShowExistingWindow();
+void GenerateIcoFile(const wchar_t* filename);
 
-HICON CreateSmileyFrame(int frameIndex) {
+// v1.17: HSB to RGB conversion
+static void HSBtoRGB(float h, float s, float b, BYTE* r, BYTE* g, BYTE* bl) {
+    float c = b * s;
+    float x = c * (1.0f - fabsf(fmodf(h / 60.0f, 2.0f) - 1.0f));
+    float m = b - c;
+    float r1, g1, b1;
+    if (h < 60) { r1 = c; g1 = x; b1 = 0; }
+    else if (h < 120) { r1 = x; g1 = c; b1 = 0; }
+    else if (h < 180) { r1 = 0; g1 = c; b1 = x; }
+    else if (h < 240) { r1 = 0; g1 = x; b1 = c; }
+    else if (h < 300) { r1 = x; g1 = 0; b1 = c; }
+    else { r1 = c; g1 = 0; b1 = x; }
+    *r = (BYTE)((r1 + m) * 255);
+    *g = (BYTE)((g1 + m) * 255);
+    *bl = (BYTE)((b1 + m) * 255);
+}
+
+// v1.17: Иконка с цветной буквой H на черном фоне
+HICON CreateRainbowHIcon(int frameIndex) {
     int size = 256;
     HDC hdc = GetDC(NULL);
     HDC hdcMem = CreateCompatibleDC(hdc);
     HBITMAP hBitmap = CreateCompatibleBitmap(hdc, size, size);
     HBITMAP hOldBitmap = (HBITMAP)SelectObject(hdcMem, hBitmap);
 
+    // Черный фон
     RECT rect = {0, 0, size, size};
-    HBRUSH hBrushWhite = CreateSolidBrush(RGB(255,255,255));
-    FillRect(hdcMem, &rect, hBrushWhite);
-    DeleteObject(hBrushWhite);
-
     HBRUSH hBrushBlack = CreateSolidBrush(RGB(0,0,0));
-    HPEN hPenBlack = CreatePen(PS_SOLID, 1, RGB(0,0,0));
-    HGDIOBJ hOldBrush = SelectObject(hdcMem, hBrushBlack);
-    HGDIOBJ hOldPen = SelectObject(hdcMem, hPenBlack);
-    
-    Ellipse(hdcMem, 40, 90, 110, 160);
-    Ellipse(hdcMem, 146, 90, 216, 160);
-    
-    int smileWidth = 60 + (frameIndex * 30);
-    int centerX = size / 2;
-    int smileTop = 170;
-    int smileBottom = 240;
-    
-    int leftX = centerX - smileWidth / 2;
-    int rightX = centerX + smileWidth / 2;
-    
-    HBRUSH hBrushRed = CreateSolidBrush(RGB(255,0,0));
-    HPEN hPenRed = CreatePen(PS_SOLID, 3, RGB(255,0,0));
-    SelectObject(hdcMem, hBrushRed);
-    SelectObject(hdcMem, hPenRed);
-    
-    Ellipse(hdcMem, leftX, smileTop, rightX, smileBottom);
-    
-    SelectObject(hdcMem, GetStockObject(WHITE_BRUSH));
-    SelectObject(hdcMem, GetStockObject(WHITE_PEN));
-    RECT topCut = {0, 0, size, smileTop + 35};
-    FillRect(hdcMem, &topCut, GetStockObject(WHITE_BRUSH));
-    
-    SelectObject(hdcMem, hOldBrush);
-    SelectObject(hdcMem, hOldPen);
+    FillRect(hdcMem, &rect, hBrushBlack);
     DeleteObject(hBrushBlack);
-    DeleteObject(hPenBlack);
-    DeleteObject(hBrushRed);
-    DeleteObject(hPenRed);
-    SelectObject(hdcMem, hOldBitmap);
 
+    // Вычисляем цвет радуги для этого кадра
+    float hue = (float)frameIndex * (360.0f / RAINBOW_FRAMES);
+    BYTE r, g, b;
+    HSBtoRGB(hue, 1.0f, 1.0f, &r, &g, &b);
+    COLORREF rainbowColor = RGB(r, g, b);
+
+    // Рисуем букву H цветным шрифтом
+    LOGFONTW lf = {0};
+    lf.lfHeight = -200;
+    lf.lfWeight = FW_BOLD;
+    lf.lfQuality = ANTIALIASED_QUALITY;
+    lf.lfCharSet = DEFAULT_CHARSET;
+    wcscpy(lf.lfFaceName, L"Arial");
+    HFONT hFont = CreateFontIndirectW(&lf);
+    HFONT hOldFont = (HFONT)SelectObject(hdcMem, hFont);
+
+    SetBkMode(hdcMem, TRANSPARENT);
+    SetTextColor(hdcMem, rainbowColor);
+    
+    const wchar_t* text = L"H";
+    SIZE sz;
+    GetTextExtentPoint32W(hdcMem, text, 1, &sz);
+    
+    int x = (size - sz.cx) / 2;
+    int y = (size - sz.cy) / 2;
+    
+    TextOutW(hdcMem, x, y, text, 1);
+
+    SelectObject(hdcMem, hOldFont);
+    SelectObject(hdcMem, hOldBitmap);
+    DeleteObject(hFont);
+
+    // Маска (все черное = все непрозрачное)
     HBITMAP hMask = CreateBitmap(size, size, 1, 1, NULL);
     HDC hdcMask = CreateCompatibleDC(hdc);
     HBITMAP hOldMask = (HBITMAP)SelectObject(hdcMask, hMask);
@@ -204,6 +224,7 @@ HICON CreateAppIcon() {
 
     SelectObject(hdcMem, hOldFont);
     SelectObject(hdcMem, hOldBitmap);
+    DeleteObject(hFont);
 
     HBITMAP hMask = CreateBitmap(size, size, 1, 1, NULL);
     HDC hdcMask = CreateCompatibleDC(hdc);
@@ -220,12 +241,126 @@ HICON CreateAppIcon() {
     HICON hIcon = CreateIconIndirect(&ii);
 
     DeleteObject(hMask);
-    DeleteObject(hFont);
     DeleteObject(hBitmap);
     DeleteDC(hdcMem);
     ReleaseDC(NULL, hdc);
 
     return hIcon;
+}
+
+// v1.16: Generate .ico file for file explorer
+void GenerateIcoFile(const wchar_t* filename) {
+    int size = 256;
+    HDC hdc = GetDC(NULL);
+    HDC hdcMem = CreateCompatibleDC(hdc);
+    HBITMAP hBitmap = CreateCompatibleBitmap(hdc, size, size);
+    HBITMAP hOldBitmap = (HBITMAP)SelectObject(hdcMem, hBitmap);
+
+    // Черный фон
+    RECT rect = {0, 0, size, size};
+    HBRUSH hBrushBlack = CreateSolidBrush(RGB(0,0,0));
+    FillRect(hdcMem, &rect, hBrushBlack);
+    DeleteObject(hBrushBlack);
+
+    // Белая буква H
+    LOGFONTW lf = {0};
+    lf.lfHeight = -200;
+    lf.lfWeight = FW_BOLD;
+    lf.lfQuality = ANTIALIASED_QUALITY;
+    lf.lfCharSet = DEFAULT_CHARSET;
+    wcscpy(lf.lfFaceName, L"Arial");
+    HFONT hFont = CreateFontIndirectW(&lf);
+    HFONT hOldFont = (HFONT)SelectObject(hdcMem, hFont);
+
+    SetBkMode(hdcMem, TRANSPARENT);
+    SetTextColor(hdcMem, RGB(255,255,255));
+    
+    const wchar_t* text = L"H";
+    SIZE sz;
+    GetTextExtentPoint32W(hdcMem, text, 1, &sz);
+    
+    int x = (size - sz.cx) / 2;
+    int y = (size - sz.cy) / 2;
+    
+    TextOutW(hdcMem, x, y, text, 1);
+
+    SelectObject(hdcMem, hOldFont);
+    DeleteObject(hFont);
+
+    // Получаем пиксели
+    BITMAPINFO bmi = {0};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = size;
+    bmi.bmiHeader.biHeight = -size;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    BYTE* pixels = (BYTE*)malloc(size * size * 4);
+    GetDIBits(hdc, hBitmap, 0, size, pixels, &bmi, DIB_RGB_COLORS);
+
+    SelectObject(hdcMem, hOldBitmap);
+    DeleteObject(hBitmap);
+    DeleteDC(hdcMem);
+    ReleaseDC(NULL, hdc);
+
+    // Создаем .ico файл
+    HANDLE hFile = CreateFileW(filename, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (hFile == INVALID_HANDLE_VALUE) {
+        free(pixels);
+        return;
+    }
+
+    // ICONDIR
+    WORD reserved = 0;
+    WORD type = 1;
+    WORD count = 1;
+    DWORD written;
+    WriteFile(hFile, &reserved, 2, &written, NULL);
+    WriteFile(hFile, &type, 2, &written, NULL);
+    WriteFile(hFile, &count, 2, &written, NULL);
+
+    // ICONDIRENTRY
+    BYTE width = 0;
+    BYTE height = 0;
+    BYTE colorCount = 0;
+    BYTE reserved2 = 0;
+    WORD planes = 1;
+    WORD bitCount = 32;
+    DWORD sizeOfData = 40 + size * size * 4 + size * size / 8;
+    DWORD offset = 22;
+
+    WriteFile(hFile, &width, 1, &written, NULL);
+    WriteFile(hFile, &height, 1, &written, NULL);
+    WriteFile(hFile, &colorCount, 1, &written, NULL);
+    WriteFile(hFile, &reserved2, 1, &written, NULL);
+    WriteFile(hFile, &planes, 2, &written, NULL);
+    WriteFile(hFile, &bitCount, 2, &written, NULL);
+    WriteFile(hFile, &sizeOfData, 4, &written, NULL);
+    WriteFile(hFile, &offset, 4, &written, NULL);
+
+    // BITMAPINFOHEADER
+    BITMAPINFOHEADER bih = {0};
+    bih.biSize = 40;
+    bih.biWidth = size;
+    bih.biHeight = size * 2;
+    bih.biPlanes = 1;
+    bih.biBitCount = 32;
+    bih.biCompression = BI_RGB;
+    bih.biSizeImage = size * size * 4;
+
+    WriteFile(hFile, &bih, 40, &written, NULL);
+
+    // Пиксели (BGRA)
+    WriteFile(hFile, pixels, size * size * 4, &written, NULL);
+
+    // Маска
+    BYTE* mask = (BYTE*)calloc(size * size / 8, 1);
+    WriteFile(hFile, mask, size * size / 8, &written, NULL);
+
+    free(mask);
+    free(pixels);
+    CloseHandle(hFile);
 }
 
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow) {
@@ -238,10 +373,21 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 
     state.hAppIcon = CreateAppIcon();
     
-    for (int i = 0; i < SMILEY_FRAMES; i++) {
-        state.hSmileyIcons[i] = CreateSmileyFrame(i);
+    // v1.17: Создаем кадры радужной анимации (цветная H на черном)
+    for (int i = 0; i < RAINBOW_FRAMES; i++) {
+        state.hRainbowIcons[i] = CreateRainbowHIcon(i);
     }
-    state.currentSmileyFrame = 0;
+    state.currentRainbowFrame = 0;
+
+    // v1.16: Генерируем .ico файл для проводника
+    wchar_t exePath[MAX_PATH];
+    GetModuleFileNameW(NULL, exePath, MAX_PATH);
+    wchar_t* lastSlash = wcsrchr(exePath, L'\\');
+    if (lastSlash) {
+        *(lastSlash + 1) = L'\0';
+        wcscat(exePath, L"HoaxTimer.ico");
+        GenerateIcoFile(exePath);
+    }
 
     MSG msg;
     WNDCLASSEXW wc = {0};
@@ -274,7 +420,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     state.red_threshold = 5 * 60;
 
     HFONT hFontBig = CreateFontW(28,0,0,0,FW_BOLD,0,0,0,DEFAULT_CHARSET,0,0,0,0,L"Segoe UI");
-    HFONT hFontSmall = CreateFontW(16,0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,0,0,L"Segoe UI");
+    // v1.17: Жирный шрифт для полей ввода
+    HFONT hFontSmallBold = CreateFontW(16,0,0,0,FW_BOLD,0,0,0,DEFAULT_CHARSET,0,0,0,0,L"Segoe UI");
     HFONT hFontStatus = CreateFontW(12,0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,0,0,L"Segoe UI");
 
     CreateWindowW(L"BUTTON", L"X", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
@@ -291,9 +438,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     state.hEditMin = CreateWindowW(L"EDIT", L"25", WS_CHILD|WS_VISIBLE|WS_BORDER|ES_CENTER|ES_NUMBER, 60, 55, 35, 22, hWnd, NULL, hInstance, NULL);
     state.hEditSec = CreateWindowW(L"EDIT", L"0", WS_CHILD|WS_VISIBLE|WS_BORDER|ES_CENTER|ES_NUMBER, 110, 55, 35, 22, hWnd, NULL, hInstance, NULL);
 
-    SendMessageW(state.hEditHour, WM_SETFONT, (WPARAM)hFontSmall, TRUE);
-    SendMessageW(state.hEditMin, WM_SETFONT, (WPARAM)hFontSmall, TRUE);
-    SendMessageW(state.hEditSec, WM_SETFONT, (WPARAM)hFontSmall, TRUE);
+    // v1.17: Применяем жирный шрифт ко всем полям ввода
+    SendMessageW(state.hEditHour, WM_SETFONT, (WPARAM)hFontSmallBold, TRUE);
+    SendMessageW(state.hEditMin, WM_SETFONT, (WPARAM)hFontSmallBold, TRUE);
+    SendMessageW(state.hEditSec, WM_SETFONT, (WPARAM)hFontSmallBold, TRUE);
 
     HWND lineH = CreateWindowW(L"STATIC", L"", WS_CHILD|WS_VISIBLE|SS_LEFT, 10, 79, 35, 6, hWnd, (HMENU)101, hInstance, NULL);
     HWND lineM = CreateWindowW(L"STATIC", L"", WS_CHILD|WS_VISIBLE|SS_LEFT, 60, 79, 35, 6, hWnd, (HMENU)102, hInstance, NULL);
@@ -315,8 +463,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     CreateWindowW(L"STATIC", L">", WS_CHILD|WS_VISIBLE|SS_CENTER, 140, 180, 15, 20, hWnd, NULL, hInstance, NULL);
     state.hEditRed = CreateWindowW(L"EDIT", L"5", WS_CHILD|WS_VISIBLE|WS_BORDER|ES_CENTER|ES_NUMBER, 160, 178, 40, 22, hWnd, NULL, hInstance, NULL);
 
-    SendMessageW(state.hEditOrange, WM_SETFONT, (WPARAM)hFontSmall, TRUE);
-    SendMessageW(state.hEditRed, WM_SETFONT, (WPARAM)hFontSmall, TRUE);
+    // v1.17: Жирный шрифт для пороговых полей
+    SendMessageW(state.hEditOrange, WM_SETFONT, (WPARAM)hFontSmallBold, TRUE);
+    SendMessageW(state.hEditRed, WM_SETFONT, (WPARAM)hFontSmallBold, TRUE);
 
     state.hStatusBar = CreateWindowW(L"STATIC", APP_VERSION, 
         WS_CHILD | WS_VISIBLE | SS_CENTER,
@@ -337,11 +486,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 
     DestroyTrayIcon();
     if (state.hAppIcon) DestroyIcon(state.hAppIcon);
-    for (int i = 0; i < SMILEY_FRAMES; i++) {
-        if (state.hSmileyIcons[i]) DestroyIcon(state.hSmileyIcons[i]);
+    for (int i = 0; i < RAINBOW_FRAMES; i++) {
+        if (state.hRainbowIcons[i]) DestroyIcon(state.hRainbowIcons[i]);
     }
     DeleteObject(hFontBig);
-    DeleteObject(hFontSmall);
+    DeleteObject(hFontSmallBold);
     DeleteObject(hFontStatus);
     CloseHandle(hMutex);
     return (int)msg.wParam;
@@ -435,9 +584,23 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 }
             }
             else if (wParam == ID_ANIM_TIMER) {
+                // v1.17: Радужная анимация буквы H
                 if (!state.running && state.remaining == 0) {
-                    state.currentSmileyFrame = (state.currentSmileyFrame + 1) % SMILEY_FRAMES;
-                    state.nid.hIcon = state.hSmileyIcons[state.currentSmileyFrame];
+                    state.currentRainbowFrame = (state.currentRainbowFrame + 1) % RAINBOW_FRAMES;
+                    
+                    bool isCommonIcon = false;
+                    if (state.nid.hIcon == state.hAppIcon) isCommonIcon = true;
+                    for (int i = 0; i < RAINBOW_FRAMES; i++) {
+                        if (state.nid.hIcon == state.hRainbowIcons[i]) {
+                            isCommonIcon = true;
+                            break;
+                        }
+                    }
+                    if (!isCommonIcon && state.nid.hIcon) {
+                        DestroyIcon(state.nid.hIcon);
+                    }
+                    
+                    state.nid.hIcon = state.hRainbowIcons[state.currentRainbowFrame];
                     state.nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
                     Shell_NotifyIconW(NIM_MODIFY, &state.nid);
                 }
@@ -483,8 +646,8 @@ void DestroyTrayIcon() {
     Shell_NotifyIconW(NIM_DELETE, &state.nid);
     bool isCommonIcon = false;
     if (state.nid.hIcon == state.hAppIcon) isCommonIcon = true;
-    for (int i = 0; i < SMILEY_FRAMES; i++) {
-        if (state.nid.hIcon == state.hSmileyIcons[i]) {
+    for (int i = 0; i < RAINBOW_FRAMES; i++) {
+        if (state.nid.hIcon == state.hRainbowIcons[i]) {
             isCommonIcon = true;
             break;
         }
@@ -541,6 +704,7 @@ HICON CreateIconFromText(const wchar_t* text, COLORREF textColor, COLORREF lineC
     SelectObject(hdcMem, hOldPen);
     SelectObject(hdcMem, hOldFont);
     SelectObject(hdcMem, hOldBitmap);
+    DeleteObject(hPen);
 
     HBITMAP hMask = CreateBitmap(size, size, 1, 1, NULL);
     HDC hdcMask = CreateCompatibleDC(hdc);
@@ -559,7 +723,6 @@ HICON CreateIconFromText(const wchar_t* text, COLORREF textColor, COLORREF lineC
     DeleteObject(hMask);
     DeleteObject(hFont);
     DeleteObject(hBitmap);
-    DeleteObject(hPen);
     DeleteDC(hdcMem);
     ReleaseDC(NULL, hdc);
 
@@ -570,8 +733,8 @@ void UpdateTrayIcon(int seconds) {
     if (seconds <= 0) {
         bool isCommonIcon = false;
         if (state.nid.hIcon == state.hAppIcon) isCommonIcon = true;
-        for (int i = 0; i < SMILEY_FRAMES; i++) {
-            if (state.nid.hIcon == state.hSmileyIcons[i]) {
+        for (int i = 0; i < RAINBOW_FRAMES; i++) {
+            if (state.nid.hIcon == state.hRainbowIcons[i]) {
                 isCommonIcon = true;
                 break;
             }
@@ -627,8 +790,8 @@ void UpdateTrayIcon(int seconds) {
     
     bool isCommonIcon = false;
     if (state.nid.hIcon == state.hAppIcon) isCommonIcon = true;
-    for (int i = 0; i < SMILEY_FRAMES; i++) {
-        if (state.nid.hIcon == state.hSmileyIcons[i]) {
+    for (int i = 0; i < RAINBOW_FRAMES; i++) {
+        if (state.nid.hIcon == state.hRainbowIcons[i]) {
             isCommonIcon = true;
             break;
         }
@@ -745,10 +908,11 @@ void Alarm() {
     Shell_NotifyIconW(NIM_MODIFY, &state.nid);
     state.nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     
+    // v1.17: Запускаем радужную анимацию буквы H
     bool isCommonIcon = false;
     if (state.nid.hIcon == state.hAppIcon) isCommonIcon = true;
-    for (int i = 0; i < SMILEY_FRAMES; i++) {
-        if (state.nid.hIcon == state.hSmileyIcons[i]) {
+    for (int i = 0; i < RAINBOW_FRAMES; i++) {
+        if (state.nid.hIcon == state.hRainbowIcons[i]) {
             isCommonIcon = true;
             break;
         }
@@ -757,11 +921,11 @@ void Alarm() {
         DestroyIcon(state.nid.hIcon);
     }
     
-    state.currentSmileyFrame = 0;
-    state.nid.hIcon = state.hSmileyIcons[0];
+    state.currentRainbowFrame = 0;
+    state.nid.hIcon = state.hRainbowIcons[0];
     Shell_NotifyIconW(NIM_MODIFY, &state.nid);
     
-    SetTimer(state.hWnd, ID_ANIM_TIMER, 300, NULL);
+    SetTimer(state.hWnd, ID_ANIM_TIMER, 200, NULL);
 }
 
 void ShowContextMenu(HWND hWnd) {
