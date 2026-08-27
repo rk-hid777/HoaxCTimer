@@ -22,6 +22,7 @@
  * v1.09 - Fixed smiley icon: larger visible eyes, added smile animation with 5 frames
  *         that gradually widen the smile.
  * v1.10 - Fixed eyes visibility: made eyes large black dots positioned directly above lips.
+ * v1.11 - Fixed compilation error: WM_SET_FONT -> WM_SETFONT.
  */
 
 #include <windows.h>
@@ -49,7 +50,7 @@
 #define ID_BTN_RESET 4
 #define ID_BTN_CLOSE 5
 
-#define APP_VERSION L"v1.10"
+#define APP_VERSION L"v1.11"
 #define SMILEY_FRAMES 5
 
 typedef struct {
@@ -98,7 +99,6 @@ HICON CreateAppIcon();
 HICON CreateSmileyFrame(int frameIndex);
 void ShowExistingWindow();
 
-// v1.10: Глаза — большие черные точки непосредственно над губами
 HICON CreateSmileyFrame(int frameIndex) {
     int size = 256;
     HDC hdc = GetDC(NULL);
@@ -106,25 +106,19 @@ HICON CreateSmileyFrame(int frameIndex) {
     HBITMAP hBitmap = CreateCompatibleBitmap(hdc, size, size);
     HBITMAP hOldBitmap = (HBITMAP)SelectObject(hdcMem, hBitmap);
 
-    // Белый фон
     RECT rect = {0, 0, size, size};
     HBRUSH hBrushWhite = CreateSolidBrush(RGB(255,255,255));
     FillRect(hdcMem, &rect, hBrushWhite);
     DeleteObject(hBrushWhite);
 
-    // v1.10: Большие черные глаза-точки
     HBRUSH hBrushBlack = CreateSolidBrush(RGB(0,0,0));
     HPEN hPenBlack = CreatePen(PS_SOLID, 1, RGB(0,0,0));
     HGDIOBJ hOldBrush = SelectObject(hdcMem, hBrushBlack);
     HGDIOBJ hOldPen = SelectObject(hdcMem, hPenBlack);
     
-    // v1.10: Глаза расположены непосредственно над губами
-    // Левый глаз: большой круг
     Ellipse(hdcMem, 40, 90, 110, 160);
-    // Правый глаз: большой круг
     Ellipse(hdcMem, 146, 90, 216, 160);
     
-    // Анимированная улыбка
     int smileWidth = 60 + (frameIndex * 30);
     int centerX = size / 2;
     int smileTop = 170;
@@ -138,16 +132,13 @@ HICON CreateSmileyFrame(int frameIndex) {
     SelectObject(hdcMem, hBrushRed);
     SelectObject(hdcMem, hPenRed);
     
-    // Красный эллипс (рот)
     Ellipse(hdcMem, leftX, smileTop, rightX, smileBottom);
     
-    // Перекрываем верхнюю часть белым
     SelectObject(hdcMem, GetStockObject(WHITE_BRUSH));
     SelectObject(hdcMem, GetStockObject(WHITE_PEN));
     RECT topCut = {0, 0, size, smileTop + 35};
     FillRect(hdcMem, &topCut, GetStockObject(WHITE_BRUSH));
     
-    // Восстанавливаем объекты
     SelectObject(hdcMem, hOldBrush);
     SelectObject(hdcMem, hOldPen);
     DeleteObject(hBrushBlack);
@@ -156,7 +147,6 @@ HICON CreateSmileyFrame(int frameIndex) {
     DeleteObject(hPenRed);
     SelectObject(hdcMem, hOldBitmap);
 
-    // Маска
     HBITMAP hMask = CreateBitmap(size, size, 1, 1, NULL);
     HDC hdcMask = CreateCompatibleDC(hdc);
     HBITMAP hOldMask = (HBITMAP)SelectObject(hdcMask, hMask);
@@ -301,9 +291,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     state.hEditMin = CreateWindowW(L"EDIT", L"25", WS_CHILD|WS_VISIBLE|WS_BORDER|ES_CENTER|ES_NUMBER, 60, 55, 35, 22, hWnd, NULL, hInstance, NULL);
     state.hEditSec = CreateWindowW(L"EDIT", L"0", WS_CHILD|WS_VISIBLE|WS_BORDER|ES_CENTER|ES_NUMBER, 110, 55, 35, 22, hWnd, NULL, hInstance, NULL);
 
-    SendMessageW(state.hEditHour, WM_SET_FONT, (WPARAM)hFontSmall, TRUE);
-    SendMessageW(state.hEditMin, WM_SET_FONT, (WPARAM)hFontSmall, TRUE);
-    SendMessageW(state.hEditSec, WM_SET_FONT, (WPARAM)hFontSmall, TRUE);
+    SendMessageW(state.hEditHour, WM_SETFONT, (WPARAM)hFontSmall, TRUE);
+    SendMessageW(state.hEditMin, WM_SETFONT, (WPARAM)hFontSmall, TRUE);
+    SendMessageW(state.hEditSec, WM_SETFONT, (WPARAM)hFontSmall, TRUE);
 
     HWND lineH = CreateWindowW(L"STATIC", L"", WS_CHILD|WS_VISIBLE|SS_LEFT, 10, 79, 35, 6, hWnd, (HMENU)101, hInstance, NULL);
     HWND lineM = CreateWindowW(L"STATIC", L"", WS_CHILD|WS_VISIBLE|SS_LEFT, 60, 79, 35, 6, hWnd, (HMENU)102, hInstance, NULL);
@@ -313,7 +303,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     SetWindowLongPtrW(lineS, GWLP_USERDATA, 103);
 
     state.hDisplay = CreateWindowW(L"STATIC", L"00:25:00", WS_CHILD|WS_VISIBLE|SS_CENTER, 10, 93, 260, 35, hWnd, NULL, hInstance, NULL);
-    SendMessageW(state.hDisplay, WM_SET_FONT, (WPARAM)hFontBig, TRUE);
+    SendMessageW(state.hDisplay, WM_SETFONT, (WPARAM)hFontBig, TRUE);
 
     CreateWindowW(L"BUTTON", L"Start", WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON, 10, 140, 60, 25, hWnd, (HMENU)ID_BTN_START, hInstance, NULL);
     CreateWindowW(L"BUTTON", L"Pause", WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON, 80, 140, 60, 25, hWnd, (HMENU)ID_BTN_PAUSE, hInstance, NULL);
@@ -325,13 +315,13 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     CreateWindowW(L"STATIC", L">", WS_CHILD|WS_VISIBLE|SS_CENTER, 140, 180, 15, 20, hWnd, NULL, hInstance, NULL);
     state.hEditRed = CreateWindowW(L"EDIT", L"5", WS_CHILD|WS_VISIBLE|WS_BORDER|ES_CENTER|ES_NUMBER, 160, 178, 40, 22, hWnd, NULL, hInstance, NULL);
 
-    SendMessageW(state.hEditOrange, WM_SET_FONT, (WPARAM)hFontSmall, TRUE);
-    SendMessageW(state.hEditRed, WM_SET_FONT, (WPARAM)hFontSmall, TRUE);
+    SendMessageW(state.hEditOrange, WM_SETFONT, (WPARAM)hFontSmall, TRUE);
+    SendMessageW(state.hEditRed, WM_SETFONT, (WPARAM)hFontSmall, TRUE);
 
     state.hStatusBar = CreateWindowW(L"STATIC", APP_VERSION, 
         WS_CHILD | WS_VISIBLE | SS_CENTER,
         10, 260, 260, 18, hWnd, NULL, hInstance, NULL);
-    SendMessageW(state.hStatusBar, WM_SET_FONT, (WPARAM)hFontStatus, TRUE);
+    SendMessageW(state.hStatusBar, WM_SETFONT, (WPARAM)hFontStatus, TRUE);
 
     CreateTrayIcon();
     UpdateWindow(hWnd);
